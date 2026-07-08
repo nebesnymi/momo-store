@@ -16,3 +16,63 @@ vendor/
 .idea/
 .vscode/
 .DS_Store
+
+#git
+.git
+.gitlab
+
+############################
+# Logs
+############################
+
+*.log
+
+############################
+# Env
+############################
+
+.env
+.env.*
+
+############################
+# Terraform
+############################
+
+**/.terraform/
+
+*.tfstate
+
+*.tfstate.*
+
+crash.log
+
+override.tf
+
+override.tf.json
+
+*_override.tf
+
+*_override.tf.json
+
+############################
+# Backend
+############################
+
+backend/bin/
+
+backend/coverage.out
+
+############################
+# Frontend
+############################
+
+frontend/node_modules/
+
+frontend/dist/
+
+############################
+# Helm
+############################
+
+*.tgz
+

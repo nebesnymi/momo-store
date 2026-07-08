@@ -1,0 +1,75 @@
+stages:
+  - lint
+  - test
+  - build
+
+variables:
+  GO_VERSION: "1.23"
+  NODE_VERSION: "22"
+  DOCKER_TLS_CERTDIR: "/certs"
+
+cache:
+  paths:
+    - frontend/node_modules/
+    - .cache/go/
+
+.go-job: &go-job
+  image: golang:${GO_VERSION}
+  before_script:
+    - cd backend
+
+.node-job: &node-job
+  image: node:${NODE_VERSION}
+  before_script:
+    - cd frontend
+
+backend-lint:
+  <<: *go-job
+  stage: lint
+  script:
+    - |
+      files=$(gofmt -l .)
+      if [ -n "$files" ]; then
+        echo "Files requiring formatting:"
+        echo "$files"
+        exit 1
+      fi
+    - go vet ./...
+
+backend-test:
+  <<: *go-job
+  stage: test
+  needs:
+    - backend-lint
+  script:
+    - go test -v ./...
+
+frontend-test:
+  <<: *node-job
+  stage: test
+  script:
+    - npm ci
+    - npm run build
+
+backend-build:
+  stage: build
+  image: docker:27
+  services:
+    - docker:27-dind
+  needs:
+    - backend-test
+  script:
+    - docker build -t backend:${CI_COMMIT_SHORT_SHA} backend
+
+frontend-build:
+  stage: build
+  image: docker:27
+  services:
+    - docker:27-dind
+  needs:
+    - frontend-test
+  script:
+    - docker build \
+        --build-arg VUE_APP_API_URL=http://backend:8081 \
+        -t frontend:${CI_COMMIT_SHORT_SHA} \
+        frontend
