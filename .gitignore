@@ -45,6 +45,8 @@ vendor/
 
 *.tfstate.*
 
+*.tfvars
+
 crash.log
 
 override.tf
@@ -76,4 +78,3 @@ frontend/dist/
 ############################
 
 *.tgz
-
