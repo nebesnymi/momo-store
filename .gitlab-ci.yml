@@ -4,8 +4,6 @@ stages:
   - build
 
 variables:
-  GO_VERSION: "1.23"
-  NODE_VERSION: "22"
   DOCKER_TLS_CERTDIR: "/certs"
 
 cache:
@@ -14,12 +12,12 @@ cache:
     - .cache/go/
 
 .go-job: &go-job
-  image: golang:${GO_VERSION}
+  image: golang:1.23
   before_script:
     - cd backend
 
 .node-job: &node-job
-  image: node:${NODE_VERSION}
+  image: node:22
   before_script:
     - cd frontend
 
