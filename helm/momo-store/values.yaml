@@ -11,7 +11,7 @@ image:
 
   frontend:
     repository: cr.yandex/crpesnsjjlci09m8n1c7/momo-frontend
-    tag: v1.0.1
+    tag: v1.0.2
 
 
 service:
