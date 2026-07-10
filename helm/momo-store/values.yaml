@@ -11,7 +11,7 @@ image:
 
   frontend:
     repository: cr.yandex/crpesnsjjlci09m8n1c7/momo-frontend
-    tag: v1.0.0
+    tag: v1.0.1
 
 
 service:
@@ -43,3 +43,18 @@ resources:
     limits:
       cpu: 200m
       memory: 256Mi
+
+ingress:
+  enabled: true
+
+  className: nginx
+
+  host: ""
+
+  annotations: {}
+
+  frontend:
+    path: /
+
+  backend:
+    path: /api
