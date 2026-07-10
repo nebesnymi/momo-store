@@ -7,11 +7,11 @@ image:
 
   backend:
     repository: cr.yandex/crpesnsjjlci09m8n1c7/momo-backend
-    tag: latest
+    tag: v1.0.0
 
   frontend:
     repository: cr.yandex/crpesnsjjlci09m8n1c7/momo-frontend
-    tag: latest
+    tag: v1.0.0
 
 
 service:
