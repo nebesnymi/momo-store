@@ -58,22 +58,6 @@ frontend-test:
 # BUILD
 ########################################
 
-debug-kaniko-auth:
-  stage: build
-  image: alpine:3.20
-  script:
-    - apk add --no-cache coreutils
-    - echo "=== YC_KEY_JSON first 100 chars ==="
-    - echo "${YC_KEY_JSON}" | cut -c1-100
-    - echo ""
-    - echo "=== Length: $(echo -n "${YC_KEY_JSON}" | wc -c) ==="
-    - echo "=== Generating auth ==="
-    - AUTH=$(printf 'json_key:%s' "${YC_KEY_JSON}" | base64 -w0)
-    - echo "Auth: ${AUTH}"
-    - echo ""
-    - echo "=== Config JSON ==="
-    - printf '{"auths":{"cr.yandex":{"auth":"%s"}}}\n' "${AUTH}"
-
 backend-build:
   stage: build
   image:
