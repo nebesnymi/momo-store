@@ -6,9 +6,6 @@ stages:
   - deploy
 
 variables:
-  DOCKER_TLS_CERTDIR: ""
-  DOCKER_HOST: tcp://docker:2375
-  DOCKER_DRIVER: overlay2
   BACKEND_IMAGE: cr.yandex/crpesnsjjlci09m8n1c7/momo-backend
   FRONTEND_IMAGE: cr.yandex/crpesnsjjlci09m8n1c7/momo-frontend
 
@@ -27,6 +24,10 @@ cache:
   before_script:
     - cd frontend
 
+########################################
+# LINT
+########################################
+
 backend-lint:
   <<: *go-job
   stage: lint
@@ -39,6 +40,10 @@ backend-lint:
         exit 1
       fi
     - go vet ./...
+
+########################################
+# TEST
+########################################
 
 backend-test:
   <<: *go-job
@@ -54,140 +59,104 @@ frontend-test:
   script:
     - npm ci
     - npm run build
-#
+
+########################################
+# BUILD + PUSH (KANIKO)
+########################################
+
+.backend-kaniko: &backend-kaniko
+  image:
+    name: gcr.io/kaniko-project/executor:v1.23.2-debug
+    entrypoint: [""]
+
+  before_script:
+    - mkdir -p /kaniko/.docker
+    - |
+      cat > /kaniko/.docker/config.json <<EOF
+      {
+        "auths": {
+          "cr.yandex": {
+            "username": "json_key",
+            "password": "$YC_KEY_JSON"
+          }
+        }
+      }
+      EOF
+
 backend-build:
+  <<: *backend-kaniko
   stage: build
-
-  image: docker:27
-
-  services:
-    - name: docker:27-dind
-      alias: docker
-
-  before_script:
-    - docker info
+  needs:
+    - backend-test
 
   script:
     - |
-      docker build \
-        -t $BACKEND_IMAGE:$CI_COMMIT_SHORT_SHA \
-        backend
+      /kaniko/executor \
+        --context "${CI_PROJECT_DIR}/backend" \
+        --dockerfile "${CI_PROJECT_DIR}/backend/Dockerfile" \
+        --destination "${BACKEND_IMAGE}:${CI_COMMIT_SHORT_SHA}"
 
-    - |
-      docker save \
-        $BACKEND_IMAGE:$CI_COMMIT_SHORT_SHA \
-        -o backend-image.tar
-
-  artifacts:
-    paths:
-      - backend-image.tar
-    expire_in: 1 hour
-
-#
 frontend-build:
+  <<: *backend-kaniko
   stage: build
-
-  image: docker:27
-
-  services:
-    - name: docker:27-dind
-      alias: docker
-
-  before_script:
-    - docker info
+  needs:
+    - frontend-test
 
   script:
     - |
-      docker build \
+      /kaniko/executor \
+        --context "${CI_PROJECT_DIR}/frontend" \
+        --dockerfile "${CI_PROJECT_DIR}/frontend/Dockerfile" \
         --build-arg VUE_APP_API_URL=/api \
-        -t $FRONTEND_IMAGE:$CI_COMMIT_SHORT_SHA \
-        frontend
+        --destination "${FRONTEND_IMAGE}:${CI_COMMIT_SHORT_SHA}"
 
-    - |
-      docker save \
-        $FRONTEND_IMAGE:$CI_COMMIT_SHORT_SHA \
-        -o frontend-image.tar
+########################################
+# RELEASE
+########################################
 
-
-  artifacts:
-    paths:
-      - frontend-image.tar
-    expire_in: 1 hour
-
-#
-release-backend:
+release:
   stage: release
 
-  image: docker:27
-
-  services:
-    - docker:27-dind
+  image: alpine:3.20
 
   needs:
-    - job: backend-build
-      artifacts: true
-
-  before_script:
-    - echo "$YC_KEY_JSON" > key.json
-    - cat key.json | docker login \
-        --username json_key \
-        --password-stdin \
-        cr.yandex
-    - rm key.json
+    - backend-build
+    - frontend-build
 
   script:
+    - echo "Images successfully published:"
+    - echo "$BACKEND_IMAGE:$CI_COMMIT_SHORT_SHA"
+    - echo "$FRONTEND_IMAGE:$CI_COMMIT_SHORT_SHA"
 
-    - docker load -i backend-image.tar
+########################################
+# DEPLOY
+########################################
 
-    - docker push \
-        $BACKEND_IMAGE:$CI_COMMIT_SHORT_SHA
-#
-release-frontend:
-  stage: release
-
-  image: docker:27
-
-  services:
-    - docker:27-dind
-
-  needs:
-    - job: frontend-build
-      artifacts: true
-
-  before_script:
-    - echo "$YC_KEY_JSON" > key.json
-    - cat key.json | docker login \
-        --username json_key \
-        --password-stdin \
-        cr.yandex
-    - rm key.json
-
-  script:
-
-    - docker load -i frontend-image.tar
-
-    - docker push \
-        $FRONTEND_IMAGE:$CI_COMMIT_SHORT_SHA
-#
 deploy:
   stage: deploy
+
   when: manual
 
   image:
-    name: alpine/helm:3.14.0
+    name: alpine/helm:3.14.4
+    entrypoint: [""]
 
+  environment:
+    name: production
 
   needs:
-    - release-backend
-    - release-frontend
-
+    - release
 
   before_script:
     - mkdir -p ~/.kube
     - cp "$KUBECONFIG" ~/.kube/config
 
-
   script:
-    - helm upgrade momo helm/momo-store \
-      --set image.backend.tag=$CI_COMMIT_SHORT_SHA \
-      --set image.frontend.tag=$CI_COMMIT_SHORT_SHA
+    - helm lint helm/momo-store
+
+    - |
+      helm upgrade --install momo helm/momo-store \
+        --wait \
+        --atomic \
+        --set image.backend.tag=$CI_COMMIT_SHORT_SHA \
+        --set image.frontend.tag=$CI_COMMIT_SHORT_SHA
