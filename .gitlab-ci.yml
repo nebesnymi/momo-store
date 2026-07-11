@@ -24,125 +24,6 @@ cache:
   before_script:
     - cd frontend
 
-.backend-kaniko: &backend-kaniko
-  image:
-    name: gcr.io/kaniko-project/executor:v1.23.2-debug
-    entrypoint: [""]
-  before_script:
-    - mkdir -p /kaniko/.docker
-    - |
-      cat > /kaniko/.docker/config.json <<EOF
-      {
-        "auths": {
-          "cr.yandex": {
-            "auth": "$(echo -n 'json_key:'$(echo "$YC_KEY_JSON" | tr -d '\n') | base64 -w0)"
-          }
-        }
-      }
-      EOF
-
-########################################
-# LINT
-########################################
-
-backend-lint:
-  <<: *go-job
-  stage: lint
-  script:
-    - |
-      files=$(gofmt -l .)
-      if [ -n "$files" ]; then
-        echo "Files requiring formatting:"
-        echo "$files"
-        exit 1
-      fi
-    - go vet ./...
-
-########################################
-# TEST
-########################################
-
-backend-test:
-  <<: *go-job
-  stage: test
-  needs:
-    - backend-lint
-  script:
-    - go test -v ./...
-
-frontend-test:
-  <<: *node-job
-  stage: test
-  script:
-    - npm ci
-    - npm run build
-
-########################################
-# BUILD
-########################################
-
-backend-build:
-  <<: *backend-kaniko
-  stage: build
-  needs:
-    - backend-test
-  script:
-    - |
-      if [ ! -f "${CI_PROJECT_DIR}/backend/Dockerfile" ]; then
-        echo "ERROR: Dockerfile not found!"
-        exit 1
-      fi
-    - |
-      /kaniko/executor \
-        --context "${CI_PROJECT_DIR}/backend" \
-        --dockerfile "${CI_PROJECT_DIR}/backend/Dockerfile" \
-        --destination "${BACKEND_IMAGE}:${CI_COMMIT_SHORT_SHA}" \
-        --destination "${BACKEND_IMAGE}:latest" \
-        --cache=true \
-        --cache-ttl=24h
-
-frontend-build:
-  <<: *backend-kaniko
-  stage: build
-  needs:
-    - frontend-test
-  script:
-    - |
-      if [ ! -f "${CI_PROJECT_DIR}/frontend/Dockerfile" ]; then
-        echo "ERROR: Dockerfile not found!"
-        exit 1
-      fi
-    - |
-stages:
-  - lint
-  - test
-  - build
-  - release
-  - deploy
-
-variables:
-  BACKEND_IMAGE: cr.yandex/crpesnsjjlci09m8n1c7/momo-backend
-  FRONTEND_IMAGE: cr.yandex/crpesnsjjlci09m8n1c7/momo-frontend
-
-cache:
-  paths:
-    - frontend/node_modules/
-    - .cache/go/
-
-.go-job: &go-job
-  image: golang:1.23
-  before_script:
-    - cd backend
-
-.node-job: &node-job
-  image: node:22
-  before_script:
-    - cd frontend
-
-.kaniko-auth: &kaniko-auth
-  - mkdir -p /kaniko/.docker
-  - echo "{\"auths\":{\"cr.yandex\":{\"auth\":\"$(echo -n json_key: | base64 -w0)$(echo -n "$YC_KEY_JSON" | base64 -w0)\"}}}" > /kaniko/.docker/config.json
-
 ########################################
 # LINT
 ########################################
@@ -185,10 +66,11 @@ backend-build:
   needs:
     - backend-test
   before_script:
+    - AUTH_STRING=$(echo -n "json_key:${YC_KEY_JSON}" | base64 -w0)
     - mkdir -p /kaniko/.docker
-    - echo "{\"auths\":{\"cr.yandex\":{\"auth\":\"$(echo -n json_key: | base64 -w0)$(echo -n "$YC_KEY_JSON" | base64 -w0)\"}}}" > /kaniko/.docker/config.json
+    - echo "{\"auths\":{\"cr.yandex\":{\"auth\":\"${AUTH_STRING}\"}}}" > /kaniko/.docker/config.json
   script:
-    - /kaniko/executor --context ${CI_PROJECT_DIR}/backend --dockerfile ${CI_PROJECT_DIR}/backend/Dockerfile --destination ${BACKEND_IMAGE}:${CI_COMMIT_SHORT_SHA} --destination ${BACKEND_IMAGE}:latest --cache=true --cache-ttl=24h
+    - /kaniko/executor --context ${CI_PROJECT_DIR}/backend --dockerfile ${CI_PROJECT_DIR}/backend/Dockerfile --destination ${BACKEND_IMAGE}:${CI_COMMIT_SHORT_SHA} --destination ${BACKEND_IMAGE}:latest --cache=true
 
 frontend-build:
   stage: build
@@ -198,10 +80,11 @@ frontend-build:
   needs:
     - frontend-test
   before_script:
+    - AUTH_STRING=$(echo -n "json_key:${YC_KEY_JSON}" | base64 -w0)
     - mkdir -p /kaniko/.docker
-    - echo "{\"auths\":{\"cr.yandex\":{\"auth\":\"$(echo -n json_key: | base64 -w0)$(echo -n "$YC_KEY_JSON" | base64 -w0)\"}}}" > /kaniko/.docker/config.json
+    - echo "{\"auths\":{\"cr.yandex\":{\"auth\":\"${AUTH_STRING}\"}}}" > /kaniko/.docker/config.json
   script:
-    - /kaniko/executor --context ${CI_PROJECT_DIR}/frontend --dockerfile ${CI_PROJECT_DIR}/frontend/Dockerfile --build-arg VUE_APP_API_URL=/api --destination ${FRONTEND_IMAGE}:${CI_COMMIT_SHORT_SHA} --destination ${FRONTEND_IMAGE}:latest --cache=true --cache-ttl=24h
+    - /kaniko/executor --context ${CI_PROJECT_DIR}/frontend --dockerfile ${CI_PROJECT_DIR}/frontend/Dockerfile --build-arg VUE_APP_API_URL=/api --destination ${FRONTEND_IMAGE}:${CI_COMMIT_SHORT_SHA} --destination ${FRONTEND_IMAGE}:latest --cache=true
 
 ########################################
 # RELEASE
