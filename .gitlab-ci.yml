@@ -2,9 +2,13 @@ stages:
   - lint
   - test
   - build
+  - release
+  - deploy
 
 variables:
   DOCKER_TLS_CERTDIR: "/certs"
+  BACKEND_IMAGE: cr.yandex/crpesnsjjlci09m8n1c7/momo-backend
+  FRONTEND_IMAGE: cr.yandex/crpesnsjjlci09m8n1c7/momo-frontend
 
 cache:
   paths:
@@ -48,26 +52,128 @@ frontend-test:
   script:
     - npm ci
     - npm run build
-
+#
 backend-build:
   stage: build
-  image: docker:27
-  services:
-    - docker:27-dind
-  needs:
-    - backend-test
-  script:
-    - docker build -t backend:${CI_COMMIT_SHORT_SHA} backend
 
-frontend-build:
-  stage: build
   image: docker:27
+
   services:
     - docker:27-dind
-  needs:
-    - frontend-test
+
   script:
     - docker build \
-        --build-arg VUE_APP_API_URL=http://backend:8081 \
-        -t frontend:${CI_COMMIT_SHORT_SHA} \
+        -t $BACKEND_IMAGE:$CI_COMMIT_SHORT_SHA \
+        backend
+
+    - docker save \
+        $BACKEND_IMAGE:$CI_COMMIT_SHORT_SHA \
+        -o backend-image.tar
+
+  artifacts:
+    paths:
+      - backend-image.tar
+    expire_in: 1 hour
+
+#
+frontend-build:
+  stage: build
+
+  image: docker:27
+
+  services:
+    - docker:27-dind
+
+  script:
+    - docker build \
+        --build-arg VUE_APP_API_URL=/api \
+        -t $FRONTEND_IMAGE:$CI_COMMIT_SHORT_SHA \
         frontend
+
+    - docker save \
+        $FRONTEND_IMAGE:$CI_COMMIT_SHORT_SHA \
+        -o frontend-image.tar
+
+
+  artifacts:
+    paths:
+      - frontend-image.tar
+
+    expire_in: 1 hour
+
+#
+release-backend:
+  stage: release
+
+  image: docker:27
+
+  services:
+    - docker:27-dind
+
+  needs:
+    - backend-build
+
+  before_script:
+    - echo "$YC_KEY_JSON" > key.json
+    - cat key.json | docker login \
+        --username json_key \
+        --password-stdin \
+        cr.yandex
+    - rm key.json
+
+  script:
+
+    - docker load -i backend-image.tar
+
+    - docker push \
+        $BACKEND_IMAGE:$CI_COMMIT_SHORT_SHA
+#
+release-frontend:
+  stage: release
+
+  image: docker:27
+
+  services:
+    - docker:27-dind
+
+  needs:
+    - frontend-build
+
+
+  before_script:
+    - echo "$YC_KEY_JSON" > key.json
+    - cat key.json | docker login \
+        --username json_key \
+        --password-stdin \
+        cr.yandex
+    - rm key.json
+
+  script:
+
+    - docker load -i frontend-image.tar
+
+    - docker push \
+        $FRONTEND_IMAGE:$CI_COMMIT_SHORT_SHA
+#
+deploy:
+  stage: deploy
+  when: manual
+
+  image:
+    name: alpine/helm:3.14.0
+
+
+  needs:
+    - release-backend
+    - release-frontend
+
+
+  before_script:
+    - mkdir -p ~/.kube
+    - cp "$KUBECONFIG" ~/.kube/config
+
+
+  script:
+    - helm upgrade momo helm/momo-store \
+      --set image.backend.tag=$CI_COMMIT_SHORT_SHA \
+      --set image.frontend.tag=$CI_COMMIT_SHORT_SHA
