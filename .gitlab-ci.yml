@@ -50,7 +50,7 @@ frontend-test:
 # BUILD
 ########################################
 
-.backend-kaniko: &kaniko-build
+.kaniko-build: &kaniko-build
   image:
     name: gcr.io/kaniko-project/executor:v1.23.2-debug
     entrypoint: [""]
@@ -58,8 +58,6 @@ frontend-test:
     - mkdir -p /kaniko/.docker
     - AUTH=$(printf 'json_key:%s' "${YC_KEY_JSON}" | base64 -w0)
     - printf '{"auths":{"cr.yandex":{"auth":"%s"}}}\n' "${AUTH}" > /kaniko/.docker/config.json
-    - echo "Config created:"
-    - cat /kaniko/.docker/config.json
 
 backend-build:
   <<: *kaniko-build
@@ -67,7 +65,7 @@ backend-build:
   needs:
     - backend-test
   script:
-    - /kaniko/executor --context ${CI_PROJECT_DIR}/backend --dockerfile ${CI_PROJECT_DIR}/backend/Dockerfile --destination ${BACKEND_IMAGE}:${CI_COMMIT_SHORT_SHA} --destination ${BACKEND_IMAGE}:latest --cache=true --verbosity=info
+    - /kaniko/executor --context ${CI_PROJECT_DIR}/backend --dockerfile ${CI_PROJECT_DIR}/backend/Dockerfile --destination ${BACKEND_IMAGE}:${CI_COMMIT_SHORT_SHA} --destination ${BACKEND_IMAGE}:latest --cache=true
 
 frontend-build:
   <<: *kaniko-build
@@ -75,10 +73,10 @@ frontend-build:
   needs:
     - frontend-test
   script:
-    - /kaniko/executor --context ${CI_PROJECT_DIR}/frontend --dockerfile ${CI_PROJECT_DIR}/frontend/Dockerfile --build-arg VUE_APP_API_URL=/api --destination ${FRONTEND_IMAGE}:${CI_COMMIT_SHORT_SHA} --destination ${FRONTEND_IMAGE}:latest --cache=true --verbosity=info
+    - /kaniko/executor --context ${CI_PROJECT_DIR}/frontend --dockerfile ${CI_PROJECT_DIR}/frontend/Dockerfile --build-arg VUE_APP_API_URL=/api --destination ${FRONTEND_IMAGE}:${CI_COMMIT_SHORT_SHA} --destination ${FRONTEND_IMAGE}:latest --cache=true
 
 ########################################
-# RELEASE & DEPLOY
+# RELEASE
 ########################################
 
 release:
@@ -88,9 +86,13 @@ release:
     - backend-build
     - frontend-build
   script:
-    - echo "Images released:"
+    - echo "Released images:"
     - echo "${BACKEND_IMAGE}:${CI_COMMIT_SHORT_SHA}"
     - echo "${FRONTEND_IMAGE}:${CI_COMMIT_SHORT_SHA}"
+
+########################################
+# DEPLOY
+########################################
 
 deploy:
   stage: deploy
@@ -107,4 +109,11 @@ deploy:
     - echo "${KUBECONFIG}" > ~/.kube/config
   script:
     - helm lint helm/momo-store
-    - helm upgrade --install momo helm/momo-store --namespace momo-store --create-namespace --wait --atomic --timeout 5m0s --set image.backend.tag=${CI_COMMIT_SHORT_SHA} --set image.frontend.tag=${CI_COMMIT_SHORT_SHA}
+    - |
+      helm upgrade --install momo helm/momo-store \
+        --namespace default \
+        --wait \
+        --atomic \
+        --timeout 5m0s \
+        --set image.backend.tag=${CI_COMMIT_SHORT_SHA} \
+        --set image.frontend.tag=${CI_COMMIT_SHORT_SHA}
