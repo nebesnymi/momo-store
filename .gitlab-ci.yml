@@ -113,14 +113,95 @@ frontend-build:
         exit 1
       fi
     - |
-      /kaniko/executor \
-        --context "${CI_PROJECT_DIR}/frontend" \
-        --dockerfile "${CI_PROJECT_DIR}/frontend/Dockerfile" \
-        --build-arg VUE_APP_API_URL=/api \
-        --destination "${FRONTEND_IMAGE}:${CI_COMMIT_SHORT_SHA}" \
-        --destination "${FRONTEND_IMAGE}:latest" \
-        --cache=true \
-        --cache-ttl=24h
+stages:
+  - lint
+  - test
+  - build
+  - release
+  - deploy
+
+variables:
+  BACKEND_IMAGE: cr.yandex/crpesnsjjlci09m8n1c7/momo-backend
+  FRONTEND_IMAGE: cr.yandex/crpesnsjjlci09m8n1c7/momo-frontend
+
+cache:
+  paths:
+    - frontend/node_modules/
+    - .cache/go/
+
+.go-job: &go-job
+  image: golang:1.23
+  before_script:
+    - cd backend
+
+.node-job: &node-job
+  image: node:22
+  before_script:
+    - cd frontend
+
+.kaniko-auth: &kaniko-auth
+  - mkdir -p /kaniko/.docker
+  - echo "{\"auths\":{\"cr.yandex\":{\"auth\":\"$(echo -n json_key: | base64 -w0)$(echo -n "$YC_KEY_JSON" | base64 -w0)\"}}}" > /kaniko/.docker/config.json
+
+########################################
+# LINT
+########################################
+
+backend-lint:
+  <<: *go-job
+  stage: lint
+  script:
+    - gofmt -l . | grep -q . && exit 1 || true
+    - go vet ./...
+
+########################################
+# TEST
+########################################
+
+backend-test:
+  <<: *go-job
+  stage: test
+  needs:
+    - backend-lint
+  script:
+    - go test -v ./...
+
+frontend-test:
+  <<: *node-job
+  stage: test
+  script:
+    - npm ci
+    - npm run build
+
+########################################
+# BUILD
+########################################
+
+backend-build:
+  stage: build
+  image:
+    name: gcr.io/kaniko-project/executor:v1.23.2-debug
+    entrypoint: [""]
+  needs:
+    - backend-test
+  before_script:
+    - mkdir -p /kaniko/.docker
+    - echo "{\"auths\":{\"cr.yandex\":{\"auth\":\"$(echo -n json_key: | base64 -w0)$(echo -n "$YC_KEY_JSON" | base64 -w0)\"}}}" > /kaniko/.docker/config.json
+  script:
+    - /kaniko/executor --context ${CI_PROJECT_DIR}/backend --dockerfile ${CI_PROJECT_DIR}/backend/Dockerfile --destination ${BACKEND_IMAGE}:${CI_COMMIT_SHORT_SHA} --destination ${BACKEND_IMAGE}:latest --cache=true --cache-ttl=24h
+
+frontend-build:
+  stage: build
+  image:
+    name: gcr.io/kaniko-project/executor:v1.23.2-debug
+    entrypoint: [""]
+  needs:
+    - frontend-test
+  before_script:
+    - mkdir -p /kaniko/.docker
+    - echo "{\"auths\":{\"cr.yandex\":{\"auth\":\"$(echo -n json_key: | base64 -w0)$(echo -n "$YC_KEY_JSON" | base64 -w0)\"}}}" > /kaniko/.docker/config.json
+  script:
+    - /kaniko/executor --context ${CI_PROJECT_DIR}/frontend --dockerfile ${CI_PROJECT_DIR}/frontend/Dockerfile --build-arg VUE_APP_API_URL=/api --destination ${FRONTEND_IMAGE}:${CI_COMMIT_SHORT_SHA} --destination ${FRONTEND_IMAGE}:latest --cache=true --cache-ttl=24h
 
 ########################################
 # RELEASE
@@ -128,15 +209,14 @@ frontend-build:
 
 release:
   stage: release
-  rules:
-    - if: $CI_COMMIT_TAG
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
   image: alpine:3.20
   needs:
     - backend-build
     - frontend-build
   script:
-    - echo "Released: ${CI_COMMIT_TAG:-$CI_COMMIT_SHORT_SHA}"
+    - echo "Images released:"
+    - echo "${BACKEND_IMAGE}:${CI_COMMIT_SHORT_SHA}"
+    - echo "${FRONTEND_IMAGE}:${CI_COMMIT_SHORT_SHA}"
 
 ########################################
 # DEPLOY
@@ -154,15 +234,7 @@ deploy:
     - release
   before_script:
     - mkdir -p ~/.kube
-    - echo "$KUBECONFIG" | base64 -d > ~/.kube/config
+    - echo "${KUBECONFIG}" > ~/.kube/config
   script:
     - helm lint helm/momo-store
-    - |
-      helm upgrade --install momo helm/momo-store \
-        --namespace momo-store \
-        --create-namespace \
-        --wait \
-        --atomic \
-        --timeout 5m0s \
-        --set image.backend.tag=$CI_COMMIT_SHORT_SHA \
-        --set image.frontend.tag=$CI_COMMIT_SHORT_SHA
+    - helm upgrade --install momo helm/momo-store --namespace momo-store --create-namespace --wait --atomic --timeout 5m0s --set image.backend.tag=${CI_COMMIT_SHORT_SHA} --set image.frontend.tag=${CI_COMMIT_SHORT_SHA}
