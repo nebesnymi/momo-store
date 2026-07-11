@@ -14,149 +14,97 @@ cache:
     - frontend/node_modules/
     - .cache/go/
 
-.go-job: &go-job
-  image: golang:1.23
-  before_script:
-    - cd backend
-
-.node-job: &node-job
-  image: node:22
-  before_script:
-    - cd frontend
-
 ########################################
-# LINT
+# LINT & TEST
 ########################################
 
 backend-lint:
-  <<: *go-job
   stage: lint
+  image: golang:1.23
+  before_script:
+    - cd backend
   script:
-    - |
-      files=$(gofmt -l .)
-      if [ -n "$files" ]; then
-        echo "Files requiring formatting:"
-        echo "$files"
-        exit 1
-      fi
+    - gofmt -l . | grep -q . && exit 1 || true
     - go vet ./...
 
-########################################
-# TEST
-########################################
-
 backend-test:
-  <<: *go-job
   stage: test
+  image: golang:1.23
+  before_script:
+    - cd backend
   needs:
     - backend-lint
   script:
     - go test -v ./...
 
 frontend-test:
-  <<: *node-job
   stage: test
+  image: node:22
+  before_script:
+    - cd frontend
   script:
     - npm ci
     - npm run build
 
 ########################################
-# BUILD + PUSH (KANIKO)
+# BUILD
 ########################################
 
-.backend-kaniko: &backend-kaniko
+.backend-kaniko: &kaniko-build
   image:
     name: gcr.io/kaniko-project/executor:v1.23.2-debug
     entrypoint: [""]
-
   before_script:
     - mkdir -p /kaniko/.docker
-    - |
-      cat > /kaniko/.docker/config.json <<EOF
-      {
-        "auths": {
-          "cr.yandex": {
-            "username": "json_key",
-            "password": "$YC_KEY_JSON"
-          }
-        }
-      }
-      EOF
+    - AUTH=$(printf 'json_key:%s' "${YC_KEY_JSON}" | base64 -w0)
+    - printf '{"auths":{"cr.yandex":{"auth":"%s"}}}\n' "${AUTH}" > /kaniko/.docker/config.json
+    - echo "Config created:"
+    - cat /kaniko/.docker/config.json
 
 backend-build:
-  <<: *backend-kaniko
+  <<: *kaniko-build
   stage: build
   needs:
     - backend-test
-
   script:
-    - |
-      /kaniko/executor \
-        --context "${CI_PROJECT_DIR}/backend" \
-        --dockerfile "${CI_PROJECT_DIR}/backend/Dockerfile" \
-        --destination "${BACKEND_IMAGE}:${CI_COMMIT_SHORT_SHA}"
+    - /kaniko/executor --context ${CI_PROJECT_DIR}/backend --dockerfile ${CI_PROJECT_DIR}/backend/Dockerfile --destination ${BACKEND_IMAGE}:${CI_COMMIT_SHORT_SHA} --destination ${BACKEND_IMAGE}:latest --cache=true --verbosity=info
 
 frontend-build:
-  <<: *backend-kaniko
+  <<: *kaniko-build
   stage: build
   needs:
     - frontend-test
-
   script:
-    - |
-      /kaniko/executor \
-        --context "${CI_PROJECT_DIR}/frontend" \
-        --dockerfile "${CI_PROJECT_DIR}/frontend/Dockerfile" \
-        --build-arg VUE_APP_API_URL=/api \
-        --destination "${FRONTEND_IMAGE}:${CI_COMMIT_SHORT_SHA}"
+    - /kaniko/executor --context ${CI_PROJECT_DIR}/frontend --dockerfile ${CI_PROJECT_DIR}/frontend/Dockerfile --build-arg VUE_APP_API_URL=/api --destination ${FRONTEND_IMAGE}:${CI_COMMIT_SHORT_SHA} --destination ${FRONTEND_IMAGE}:latest --cache=true --verbosity=info
 
 ########################################
-# RELEASE
+# RELEASE & DEPLOY
 ########################################
 
 release:
   stage: release
-
   image: alpine:3.20
-
   needs:
     - backend-build
     - frontend-build
-
   script:
-    - echo "Images successfully published:"
-    - echo "$BACKEND_IMAGE:$CI_COMMIT_SHORT_SHA"
-    - echo "$FRONTEND_IMAGE:$CI_COMMIT_SHORT_SHA"
-
-########################################
-# DEPLOY
-########################################
+    - echo "Images released:"
+    - echo "${BACKEND_IMAGE}:${CI_COMMIT_SHORT_SHA}"
+    - echo "${FRONTEND_IMAGE}:${CI_COMMIT_SHORT_SHA}"
 
 deploy:
   stage: deploy
-
   when: manual
-
   image:
     name: alpine/helm:3.14.4
     entrypoint: [""]
-
   environment:
     name: production
-
   needs:
     - release
-
   before_script:
     - mkdir -p ~/.kube
-    - cp "$KUBECONFIG" ~/.kube/config
-
+    - echo "${KUBECONFIG}" > ~/.kube/config
   script:
     - helm lint helm/momo-store
-
-    - |
-      helm upgrade --install momo helm/momo-store \
-        --wait \
-        --atomic \
-        --set image.backend.tag=$CI_COMMIT_SHORT_SHA \
-        --set image.frontend.tag=$CI_COMMIT_SHORT_SHA
+    - helm upgrade --install momo helm/momo-store --namespace momo-store --create-namespace --wait --atomic --timeout 5m0s --set image.backend.tag=${CI_COMMIT_SHORT_SHA} --set image.frontend.tag=${CI_COMMIT_SHORT_SHA}
