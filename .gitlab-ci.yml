@@ -32,7 +32,13 @@ backend-lint:
   <<: *go-job
   stage: lint
   script:
-    - gofmt -l . | grep -q . && exit 1 || true
+    - |
+      files=$(gofmt -l .)
+      if [ -n "$files" ]; then
+        echo "Files requiring formatting:"
+        echo "$files"
+        exit 1
+      fi
     - go vet ./...
 
 ########################################
@@ -55,54 +61,54 @@ frontend-test:
     - npm run build
 
 ########################################
-# BUILD
+# BUILD + PUSH (KANIKO)
 ########################################
 
-backend-build:
-  stage: build
+.backend-kaniko: &backend-kaniko
   image:
     name: gcr.io/kaniko-project/executor:v1.23.2-debug
     entrypoint: [""]
+
+  before_script:
+    - mkdir -p /kaniko/.docker
+    - |
+      cat > /kaniko/.docker/config.json <<EOF
+      {
+        "auths": {
+          "cr.yandex": {
+            "username": "json_key",
+            "password": "$YC_KEY_JSON"
+          }
+        }
+      }
+      EOF
+
+backend-build:
+  <<: *backend-kaniko
+  stage: build
   needs:
     - backend-test
-  before_script:
-    - mkdir -p /kaniko/.docker
-    - |
-      cat > /kaniko/.docker/config.json << EOF
-      {
-        "auths": {
-          "cr.yandex": {
-            "auth": "$(echo -n 'json_key:' | base64 -w0)$(echo -n "${YC_KEY_JSON}" | base64 -w0)"
-          }
-        }
-      }
-      EOF
+
   script:
-    - cat /kaniko/.docker/config.json
-    - /kaniko/executor --context ${CI_PROJECT_DIR}/backend --dockerfile ${CI_PROJECT_DIR}/backend/Dockerfile --destination ${BACKEND_IMAGE}:${CI_COMMIT_SHORT_SHA} --destination ${BACKEND_IMAGE}:latest --cache=true
+    - |
+      /kaniko/executor \
+        --context "${CI_PROJECT_DIR}/backend" \
+        --dockerfile "${CI_PROJECT_DIR}/backend/Dockerfile" \
+        --destination "${BACKEND_IMAGE}:${CI_COMMIT_SHORT_SHA}"
 
 frontend-build:
+  <<: *backend-kaniko
   stage: build
-  image:
-    name: gcr.io/kaniko-project/executor:v1.23.2-debug
-    entrypoint: [""]
   needs:
     - frontend-test
-  before_script:
-    - mkdir -p /kaniko/.docker
-    - |
-      cat > /kaniko/.docker/config.json << EOF
-      {
-        "auths": {
-          "cr.yandex": {
-            "auth": "$(echo -n 'json_key:' | base64 -w0)$(echo -n "${YC_KEY_JSON}" | base64 -w0)"
-          }
-        }
-      }
-      EOF
+
   script:
-    - cat /kaniko/.docker/config.json
-    - /kaniko/executor --context ${CI_PROJECT_DIR}/frontend --dockerfile ${CI_PROJECT_DIR}/frontend/Dockerfile --build-arg VUE_APP_API_URL=/api --destination ${FRONTEND_IMAGE}:${CI_COMMIT_SHORT_SHA} --destination ${FRONTEND_IMAGE}:latest --cache=true
+    - |
+      /kaniko/executor \
+        --context "${CI_PROJECT_DIR}/frontend" \
+        --dockerfile "${CI_PROJECT_DIR}/frontend/Dockerfile" \
+        --build-arg VUE_APP_API_URL=/api \
+        --destination "${FRONTEND_IMAGE}:${CI_COMMIT_SHORT_SHA}"
 
 ########################################
 # RELEASE
@@ -110,14 +116,17 @@ frontend-build:
 
 release:
   stage: release
+
   image: alpine:3.20
+
   needs:
     - backend-build
     - frontend-build
+
   script:
-    - echo "Images released:"
-    - echo "${BACKEND_IMAGE}:${CI_COMMIT_SHORT_SHA}"
-    - echo "${FRONTEND_IMAGE}:${CI_COMMIT_SHORT_SHA}"
+    - echo "Images successfully published:"
+    - echo "$BACKEND_IMAGE:$CI_COMMIT_SHORT_SHA"
+    - echo "$FRONTEND_IMAGE:$CI_COMMIT_SHORT_SHA"
 
 ########################################
 # DEPLOY
@@ -125,17 +134,29 @@ release:
 
 deploy:
   stage: deploy
+
   when: manual
+
   image:
     name: alpine/helm:3.14.4
     entrypoint: [""]
+
   environment:
     name: production
+
   needs:
     - release
+
   before_script:
     - mkdir -p ~/.kube
-    - echo "${KUBECONFIG}" > ~/.kube/config
+    - cp "$KUBECONFIG" ~/.kube/config
+
   script:
     - helm lint helm/momo-store
-    - helm upgrade --install momo helm/momo-store --namespace momo-store --create-namespace --wait --atomic --timeout 5m0s --set image.backend.tag=${CI_COMMIT_SHORT_SHA} --set image.frontend.tag=${CI_COMMIT_SHORT_SHA}
+
+    - |
+      helm upgrade --install momo helm/momo-store \
+        --wait \
+        --atomic \
+        --set image.backend.tag=$CI_COMMIT_SHORT_SHA \
+        --set image.frontend.tag=$CI_COMMIT_SHORT_SHA
