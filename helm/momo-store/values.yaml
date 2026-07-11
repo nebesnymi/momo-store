@@ -1,6 +1,6 @@
 replicaCount:
-  backend: 1
-  frontend: 1
+  backend: 2
+  frontend: 2
 
 
 image:
