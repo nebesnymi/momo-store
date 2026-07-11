@@ -110,11 +110,14 @@ deploy:
   before_script:
     - apk add --no-cache curl bash
     - curl -sSL https://storage.yandexcloud.net/yandexcloud-yc/install.sh | bash
+    - curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+    - install -o root -g root -m 0755 kubectl /usr/local/bin/kubectl
     - echo "${YC_KEY_JSON}" > /tmp/key.json
     - /root/yandex-cloud/bin/yc config profile create gitlab-deploy
     - /root/yandex-cloud/bin/yc config set service-account-key /tmp/key.json
     - mkdir -p ~/.kube
     - /root/yandex-cloud/bin/yc managed-kubernetes cluster get-credentials --id catq3huogpvffb5q4put --external --force
+    - kubectl cluster-info
     - kubectl get pods -n default
   script:
     - helm lint helm/momo-store
