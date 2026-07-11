@@ -1,4 +1,3 @@
-
 ############################
 FROM golang:1.23-alpine AS builder
 
@@ -22,12 +21,17 @@ RUN CGO_ENABLED=0 \
     ./cmd/api
 
 ############################
-FROM gcr.io/distroless/static-debian12
+FROM alpine:3.20
+
+RUN apk --no-cache add ca-certificates tzdata
 
 COPY --from=builder /momo-store /momo-store
 
 EXPOSE 8081
 
-USER nonroot:nonroot
+USER 1001:1001
 
-ENTRYPOINT ["/momo-store"]
+HEALTHCHECK --interval=30s --timeout=3s --retries=3 \
+    CMD wget --no-verbose --tries=1 --spider http://localhost:8081/health || exit 1
+
+CMD ["/momo-store"]
