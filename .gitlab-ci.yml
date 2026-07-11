@@ -109,17 +109,30 @@ deploy:
     - release
   before_script:
     - apk add --no-cache curl bash
+    # Установка yc CLI
     - curl -sSL https://storage.yandexcloud.net/yandexcloud-yc/install.sh | bash
+    # Установка kubectl
     - curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
     - install -o root -g root -m 0755 kubectl /usr/local/bin/kubectl
+    # Установка Helm
+    - curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+    # Настройка yc
     - echo "${YC_KEY_JSON}" > /tmp/key.json
-    # Используем momo-terraform вместо gitlab-deploy
     - /root/yandex-cloud/bin/yc config profile create momo-terraform 2>/dev/null || true
     - /root/yandex-cloud/bin/yc config set service-account-key /tmp/key.json
+    # Получение kubeconfig
     - mkdir -p ~/.kube
     - /root/yandex-cloud/bin/yc managed-kubernetes cluster get-credentials --id catq3huogpvffb5q4put --external --force
+    # Проверка подключения
     - kubectl cluster-info
     - kubectl get pods -n default
   script:
     - helm lint helm/momo-store
-    - helm upgrade --install momo helm/momo-store --namespace default --wait --atomic --timeout 5m0s --set image.backend.tag=${CI_COMMIT_SHORT_SHA} --set image.frontend.tag=${CI_COMMIT_SHORT_SHA}
+    - |
+      helm upgrade --install momo helm/momo-store \
+        --namespace default \
+        --wait \
+        --atomic \
+        --timeout 5m0s \
+        --set image.backend.tag=${CI_COMMIT_SHORT_SHA} \
+        --set image.frontend.tag=${CI_COMMIT_SHORT_SHA}
