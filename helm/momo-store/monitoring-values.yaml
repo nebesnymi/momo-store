@@ -1,0 +1,11 @@
+grafana:
+  grafana.ini:
+    server:
+      root_url: "%(protocol)s://%(domain)s/grafana"
+      serve_from_sub_path: true
+
+
+prometheus:
+  prometheusSpec:
+    routePrefix: /prometheus
+    externalUrl: http://158.160.236.119/prometheus

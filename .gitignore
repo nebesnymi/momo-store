@@ -37,12 +37,15 @@ vendor/
 ############################
 # Terraform
 ############################
+*.json
 
 **/.terraform/
 
 *.tfstate
 
 *.tfstate.*
+
+*.tfvars
 
 crash.log
 
@@ -75,4 +78,3 @@ frontend/dist/
 ############################
 
 *.tgz
-

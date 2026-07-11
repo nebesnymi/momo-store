@@ -1,0 +1,60 @@
+replicaCount:
+  backend: 2
+  frontend: 2
+
+
+image:
+
+  backend:
+    repository: cr.yandex/crpesnsjjlci09m8n1c7/momo-backend
+    tag: v1.0.0
+
+  frontend:
+    repository: cr.yandex/crpesnsjjlci09m8n1c7/momo-frontend
+    tag: v1.0.2
+
+
+service:
+
+  backend:
+    type: ClusterIP
+    port: 8081
+
+  frontend:
+    type: ClusterIP
+    port: 80
+
+
+resources:
+
+  backend:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+
+  frontend:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+
+ingress:
+  enabled: true
+
+  className: nginx
+
+  host: ""
+
+  annotations: {}
+
+  frontend:
+    path: /
+
+  backend:
+    path: /api

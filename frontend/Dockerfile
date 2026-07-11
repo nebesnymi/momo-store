@@ -9,7 +9,7 @@ RUN npm ci
 
 COPY . .
 
-ARG VUE_APP_API_URL=http://backend:8081
+ARG VUE_APP_API_URL=/api
 ENV VUE_APP_API_URL=${VUE_APP_API_URL}
 
 RUN npm run build

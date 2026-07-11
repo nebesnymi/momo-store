@@ -1,0 +1,43 @@
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: momo-frontend
+
+spec:
+  replicas: {{ .Values.replicaCount.frontend }}
+
+  selector:
+    matchLabels:
+      app: momo-frontend
+
+  template:
+    metadata:
+      labels:
+        app: momo-frontend
+
+    spec:
+      containers:
+      - name: frontend
+
+        image: "{{ .Values.image.frontend.repository }}:{{ .Values.image.frontend.tag }}"
+
+        ports:
+        - containerPort: 80
+
+        resources:
+          {{- toYaml .Values.resources.frontend | nindent 10 }}
+
+        readinessProbe:
+          httpGet:
+            path: /
+            port: 80
+          initialDelaySeconds: 5
+          periodSeconds: 10
+
+        livenessProbe:
+          httpGet:
+            path: /
+            port: 80
+          initialDelaySeconds: 15
+          periodSeconds: 20
